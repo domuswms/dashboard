@@ -9,7 +9,22 @@ function isPlaceholder(url) { return !url || url.indexOf("COLE_O_LINK") !== -1; 
 
 async function fetchCSV(url) {
   const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error("HTTP " + res.status);
+  if (!res.ok) {
+    // "HTTP 400" sozinho não diz nada. Na prática, no Google Sheets publicado,
+    // quase sempre é gid de aba que não existe mais (planilha nova/aba
+    // recriada) ou aba que deixou de estar publicada.
+    const gid = (url.match(/[?&]gid=(\d+)/) || [])[1];
+    if (res.status === 400 || res.status === 404) {
+      throw new Error(
+        `HTTP ${res.status} — o Google não encontrou essa aba publicada` +
+        (gid ? ` (gid=${gid})` : "") + ". Normalmente é porque a planilha foi " +
+        "recriada (cada aba ganha um gid novo) ou a aba deixou de estar publicada. " +
+        "Refaça Arquivo → Compartilhar → Publicar na Web para essa aba, em CSV, " +
+        "e cole o link novo em assets/config.js."
+      );
+    }
+    throw new Error("HTTP " + res.status + " ao buscar o CSV publicado.");
+  }
   const text = await res.text();
   return parseCSV(text);
 }
