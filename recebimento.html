@@ -25,6 +25,7 @@
   <div class="calibragem-banner" id="calibragemBanner"></div>
 
   <div class="kpi-grid" id="kpiGrid"></div>
+  <div id="diagBox"></div>
 
   <div class="section" id="sec-recebimento">
     <h2><span class="dot" style="background:var(--c-recebimento)"></span>Recebimento — mix e mix por tipo</h2>
@@ -59,13 +60,30 @@ async function loadRecebimento() {
   if (isPlaceholder(CONFIG.csv.recebimento)) return { setupNeeded: true };
   const rows = await fetchCSV(CONFIG.csv.recebimento);
   const hIdx = findHeaderRow(rows, "ID_Recebimento");
-  if (hIdx === -1) return { error: "Cabeçalho ID_Recebimento não encontrado no CSV." };
+  if (hIdx === -1) {
+    return {
+      error: "Cabeçalho ID_Recebimento não encontrado no CSV.",
+      diag: { totalRows: rows.length, headerIdx: -1, headers: (rows[0] || []).slice(0, 25) },
+    };
+  }
   const objs = rowsToObjects(rows, hIdx);
+  // parseNum (e não Number()) porque o Sheets pt-BR publica "43.199,77"
   const items = objs.map(o => ({
     id: o.ID_Recebimento, codigo: o.Codigo, tipo: o.Tipo_Provavel || "Indefinido",
-    volumes: Number(o.Quantidade_Volumes) || 0, valor: Number(o.Valor_Total) || 0,
+    volumes: parseNum(o.Quantidade_Volumes) || 0,
+    valor: parseNum(o.Valor_Total) || 0,
   }));
-  return { items };
+  const comValor = objs.find(o => o.Valor_Total && String(o.Valor_Total).trim());
+  return {
+    items,
+    diag: {
+      totalRows: rows.length, headerIdx: hIdx, headers: rows[hIdx],
+      parsed: items.length,
+      amostraNum: comValor
+        ? `Valor_Total "${comValor.Valor_Total}" → ${parseNum(comValor.Valor_Total)}`
+        : "nenhum Valor_Total preenchido no CSV",
+    },
+  };
 }
 
 async function loadAll() {
@@ -87,6 +105,7 @@ function render(data) {
     body.innerHTML = setupMessage("Recebimento", "recebimento");
     return;
   }
+  if (data.diag) renderDiagnostico("diagBox", data.diag);
   if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
 
   const items = data.items;

@@ -32,6 +32,7 @@
   </div>
 
   <div class="kpi-grid" id="kpiGrid"></div>
+  <div id="diagBox"></div>
 
   <div class="section" id="sec-packing">
     <h2><span class="dot" style="background:var(--c-packing)"></span>Packing — itens conferidos e ranking por operador</h2>
@@ -62,15 +63,42 @@ async function loadPacking() {
   if (isPlaceholder(CONFIG.csv.packing)) return { setupNeeded: true };
   const rows = await fetchCSV(CONFIG.csv.packing);
   const hIdx = findHeaderRow(rows, "ID_Checkout");
-  if (hIdx === -1) return { error: "Cabeçalho ID_Checkout não encontrado no CSV." };
+  if (hIdx === -1) {
+    return {
+      error: "Cabeçalho ID_Checkout não encontrado no CSV.",
+      diag: { totalRows: rows.length, headerIdx: -1, headers: (rows[0] || []).slice(0, 25) },
+    };
+  }
   const objs = rowsToObjects(rows, hIdx);
   const items = [];
+  let descartados = 0, amostraBruta = null;
   objs.forEach(o => {
-    const scan = parseBrDateTimeSec(o.Data_Hora_Scan);
-    if (!scan) return;
-    items.push({ date: scan, operador: o.Operador_Nome || "—", ordem: o.ID_Ordem, qty: Number(o.Quantidade) || 1 });
+    // parseDateFlexible aceita DD/MM, MM/DD e ISO — antes só DD/MM, e um
+    // formato diferente derrubava TODOS os registros (filtros "sem efeito")
+    const scan = parseDateFlexible(o.Data_Hora_Scan);
+    if (amostraBruta === null && o.Data_Hora_Scan) amostraBruta = o.Data_Hora_Scan;
+    if (!scan) { descartados++; return; }
+    items.push({
+      date: scan, operador: o.Operador_Nome || "—", ordem: o.ID_Ordem,
+      qty: parseNum(o.Quantidade) || 1,
+    });
   });
-  return { items };
+
+  let periodo = "—";
+  if (items.length) {
+    const datas = items.map(i => i.date).sort((a, b) => a - b);
+    periodo = fmtDateLabel(datas[0]) + " a " + fmtDateLabel(datas[datas.length - 1]);
+  }
+  return {
+    items,
+    diag: {
+      totalRows: rows.length, headerIdx: hIdx, headers: rows[hIdx],
+      parsed: items.length, dropped: descartados, periodo,
+      amostraData: amostraBruta
+        ? `"${amostraBruta}" → ${parseDateFlexible(amostraBruta) ? parseDateFlexible(amostraBruta).toLocaleString("pt-BR") : "NÃO RECONHECIDA"}`
+        : "coluna Data_Hora_Scan vazia",
+    },
+  };
 }
 
 async function loadAll() {
@@ -91,6 +119,7 @@ function render(data) {
     body.innerHTML = setupMessage("Packing", "packing");
     return;
   }
+  if (data.diag) renderDiagnostico("diagBox", data.diag);
   if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
 
   const inR = data.items.filter(it => inRange(it.date));

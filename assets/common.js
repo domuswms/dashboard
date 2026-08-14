@@ -57,27 +57,83 @@ function rowsToObjects(rows, headerIdx) {
   return out;
 }
 
-// "DD/MM/AAAA HH:MM" ou "DD/MM/AAAA" + "HH:MM" -> Date
+// Data + hora opcional em coluna separada. Usa o parser flexível
+// (aceita DD/MM, MM/DD e ISO) em vez de assumir só DD/MM.
 function parseBrDateTime(dateStr, timeStr) {
   if (!dateStr) return null;
-  const parts = dateStr.trim().split(" ");
-  const dPart = parts[0];
-  const tPart = timeStr !== undefined ? timeStr : (parts[1] || "00:00");
-  const [d, m, y] = dPart.split("/").map(Number);
-  if (!d || !m || !y) return null;
-  const [hh, mm] = (tPart || "00:00").split(":").map(Number);
-  return new Date(y, m - 1, d, hh || 0, mm || 0);
+  if (timeStr !== undefined && timeStr !== null && String(timeStr).trim()) {
+    const soData = String(dateStr).trim().split(" ")[0];
+    return parseDateFlexible(soData + " " + String(timeStr).trim());
+  }
+  return parseDateFlexible(dateStr);
 }
 
-// "DD/MM/AAAA HH:MM:SS" -> Date (com segundos)
-function parseBrDateTimeSec(str) {
-  if (!str) return null;
-  const [dPart, tPart] = str.trim().split(" ");
-  const [d, m, y] = (dPart || "").split("/").map(Number);
-  if (!d || !m || !y) return null;
-  const [hh, mm, ss] = (tPart || "00:00:00").split(":").map(Number);
-  return new Date(y, m - 1, d, hh || 0, mm || 0, ss || 0);
+/* ------------------------------------------------------------
+   parseNum — converte número vindo do CSV publicado.
+   O Google Sheets publica no formato do IDIOMA DA PLANILHA: em
+   pt-BR, "43.199,77" (ponto = milhar, vírgula = decimal). O
+   Number() nativo do JS devolve NaN nesse formato — era isso que
+   zerava os KPIs de Recebimento. Aqui a regra é: se aparecem os
+   dois separadores, o ÚLTIMO é o decimal (funciona para pt-BR e
+   en-US); se só aparece vírgula, ela é o decimal.
+   ------------------------------------------------------------ */
+function parseNum(v) {
+  if (v === null || v === undefined) return null;
+  let s = String(v).trim();
+  if (!s) return null;
+  s = s.replace(/R\$/gi, "").replace(/[\s ]/g, ""); // tira "R$" e espaços
+  if (!s || !/\d/.test(s)) return null;
+
+  const temVirgula = s.indexOf(",") !== -1;
+  const temPonto = s.indexOf(".") !== -1;
+
+  if (temVirgula && temPonto) {
+    // o separador que aparece por último é o decimal
+    if (s.lastIndexOf(",") > s.lastIndexOf(".")) s = s.replace(/\./g, "").replace(",", ".");
+    else s = s.replace(/,/g, "");
+  } else if (temVirgula) {
+    s = s.replace(/,/g, s.split(",").length > 2 ? "" : ".");
+  } else if (temPonto && s.split(".").length > 2) {
+    s = s.replace(/\./g, ""); // 1.234.567 = milhar
+  }
+
+  const n = Number(s);
+  return isNaN(n) ? null : n;
 }
+
+/* ------------------------------------------------------------
+   parseDateFlexible — aceita os formatos que o Sheets pode
+   devolver, em vez de só "DD/MM/AAAA HH:MM:SS":
+     13/08/2026 19:58:09   (pt-BR)
+     8/13/2026 19:58:09    (en-US)
+     2026-08-13 19:58:09   (ISO, com espaço ou "T")
+   Quando o primeiro número é > 12 (ou o segundo é), dá para saber
+   com certeza qual é o dia e qual é o mês; no caso ambíguo
+   (ex.: 05/08) assume DD/MM, que é o padrão da operação.
+   ------------------------------------------------------------ */
+function parseDateFlexible(str) {
+  if (!str) return null;
+  const s = String(str).trim();
+  if (!s) return null;
+
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const a = +m[1], b = +m[2];
+    let dia, mes;
+    if (a > 12) { dia = a; mes = b; }
+    else if (b > 12) { dia = b; mes = a; }
+    else { dia = a; mes = b; }
+    if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+    return new Date(+m[3], mes - 1, dia, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  }
+  return null;
+}
+
+// mantido por compatibilidade — agora delega para o parser flexível
+function parseBrDateTimeSec(str) { return parseDateFlexible(str); }
 
 function median(arr) {
   if (!arr.length) return null;
@@ -94,7 +150,12 @@ function isSameDay(a, b) { return a.getFullYear()===b.getFullYear() && a.getMont
 let RANGE_DAYS = 7;
 function inRange(date) {
   if (RANGE_DAYS === 0) return true;
-  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - RANGE_DAYS); cutoff.setHours(0,0,0,0);
+  if (!date) return false;
+  // RANGE_DAYS conta INCLUINDO hoje: 1 = só hoje, 7 = hoje + 6 dias atrás.
+  // (antes descontava RANGE_DAYS cheio, então "Hoje" trazia hoje E ontem)
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - (RANGE_DAYS - 1));
+  cutoff.setHours(0, 0, 0, 0);
   return date >= cutoff;
 }
 
@@ -282,6 +343,32 @@ function setupMessage(name, gid) {
   return `<div class="setup-msg">Ainda não configurado. Publique a aba <b>${name}</b> da planilha como CSV
     (Arquivo → Compartilhar → Publicar na Web → selecione a aba → CSV) e cole o link em
     <code>CONFIG.csv.${gid}</code>, no arquivo <code>assets/config.js</code>.</div>`;
+}
+
+/* ------------------------------------------------------------
+   Painel de diagnóstico — mostra o que realmente chegou do CSV.
+   Serve para descobrir rapidamente se o problema é o link, o
+   cabeçalho, o formato de número ou o formato de data, sem
+   precisar abrir o console do navegador.
+   ------------------------------------------------------------ */
+function renderDiagnostico(containerId, info) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const linhas = [];
+  linhas.push(["Linhas no CSV", info.totalRows != null ? info.totalRows : "—"]);
+  linhas.push(["Linha do cabeçalho", info.headerIdx != null && info.headerIdx >= 0 ? info.headerIdx + 1 : "não encontrado"]);
+  linhas.push(["Colunas detectadas", info.headers ? info.headers.length : "—"]);
+  linhas.push(["Registros lidos", info.parsed != null ? info.parsed : "—"]);
+  if (info.dropped != null) linhas.push(["Descartados (data inválida)", info.dropped]);
+  if (info.amostraData) linhas.push(["Exemplo de data lida", info.amostraData]);
+  if (info.amostraNum) linhas.push(["Exemplo de número lido", info.amostraNum]);
+  if (info.periodo) linhas.push(["Período dos dados", info.periodo]);
+
+  el.innerHTML = `<details class="diag">
+    <summary>Diagnóstico dos dados (abrir se algum número parecer errado)</summary>
+    <table>${linhas.map(([k, v]) => `<tr><td>${k}</td><td><b>${v}</b></td></tr>`).join("")}</table>
+    ${info.headers ? `<div class="diag-cols">Cabeçalhos: ${info.headers.join(" · ")}</div>` : ""}
+  </details>`;
 }
 
 function renderCalibragemBanner() {
