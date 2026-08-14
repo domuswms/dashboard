@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DOMUS Commerce — Dashboard WMS</title>
+<style>
+  /* ============================================================
+     CONFIGURAÇÃO — normalmente você não precisa tocar aqui.
+     Os links de CSV e metas ficam no bloco CONFIG, no <script>
+     no final deste arquivo (procure por "EDITE AQUI").
+     ============================================================ */
+
+  :root {
+    color-scheme: light;
+    --page-bg: #F6F9FB;
+    --surface: #FFFFFF;
+    --surface-alt: #EAF5FC;
+    --text-primary: #1E2A33;
+    --text-secondary: #52616B;
+    --text-muted: #8A97A0;
+    --border: rgba(11,26,38,0.10);
+    --gridline: #E7EEF2;
+
+    --brand-primary: #2E9BD6;
+    --brand-dark: #1B6FA3;
+
+    /* Categorical — identidade de cada seção (azul, violeta, magenta, azul-petróleo).
+       Escolhidas para não colidir com as cores de status (verde/âmbar/vermelho). */
+    --c-recebimento: #2E9BD6;
+    --c-armazenamento: #4A3AA7;
+    --c-picking: #C2467A;
+    --c-packing: #1B98AF;
+
+    /* Status — reservadas, nunca usadas como identidade de série */
+    --status-good: #2E7D32;
+    --status-good-bg: #E9F5EA;
+    --status-warning: #C77A18;
+    --status-warning-bg: #FBF0E1;
+    --status-critical: #B23B3B;
+    --status-critical-bg: #FBEAEA;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--page-bg);
+    color: var(--text-primary);
+    font-family: Calibri, "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 20px 60px; }
+
+  header.top {
+    background: var(--brand-dark);
+    color: #fff;
+    padding: 18px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 12px;
+    border-bottom: 4px solid var(--brand-primary);
+  }
+  header.top .brand { display: flex; align-items: baseline; gap: 10px; }
+  header.top .brand b { font-size: 20px; letter-spacing: .3px; }
+  header.top .brand span { font-size: 13px; color: #DCEFFB; }
+  header.top .updated { font-size: 12px; color: #DCEFFB; }
+
+  .filters {
+    display: flex; gap: 8px; margin: 20px 0 22px; flex-wrap: wrap;
+  }
+  .filters button {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    padding: 7px 14px;
+    border-radius: 20px;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .filters button.active {
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .kpi-grid { grid-template-columns: 1fr; } }
+
+  .kpi-card {
+    background: var(--surface);
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    border-left: 5px solid var(--accent, var(--brand-primary));
+    padding: 16px 18px;
+    box-shadow: 0 1px 2px rgba(11,26,38,0.04);
+  }
+  .kpi-card .label {
+    font-size: 12.5px; color: var(--text-secondary); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .03em;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .kpi-card .value {
+    font-size: 32px; font-weight: 700; margin: 8px 0 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-card .sub { font-size: 12.5px; color: var(--text-muted); }
+  .badge {
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 12px;
+    white-space: nowrap;
+  }
+  .badge.good { background: var(--status-good-bg); color: var(--status-good); }
+  .badge.warning { background: var(--status-warning-bg); color: var(--status-warning); }
+  .badge.critical { background: var(--status-critical-bg); color: var(--status-critical); }
+  .badge.neutral { background: var(--surface-alt); color: var(--text-muted); }
+
+  .section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px 8px;
+    margin-bottom: 20px;
+  }
+  .section h2 {
+    font-size: 15px; margin: 0 0 4px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .section h2 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .section .desc { font-size: 12.5px; color: var(--text-muted); margin-bottom: 10px; }
+
+  .charts-row { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 800px) { .charts-row { grid-template-columns: 1fr; } }
+
+  .setup-msg {
+    font-size: 13px; color: var(--text-secondary);
+    background: var(--surface-alt); border-radius: 8px; padding: 14px 16px;
+    line-height: 1.5;
+  }
+  .setup-msg code { background: #fff; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+  svg.chart { width: 100%; height: auto; overflow: visible; font-family: inherit; }
+  .tooltip {
+    position: absolute; pointer-events: none; background: #1E2A33; color: #fff;
+    font-size: 12px; padding: 6px 9px; border-radius: 6px; transform: translate(-50%, -110%);
+    white-space: nowrap; opacity: 0; transition: opacity .1s; z-index: 5;
+  }
+  .chart-holder { position: relative; }
+
+  .bar-row { display: flex; align-items: center; gap: 8px; margin: 7px 0; font-size: 12.5px; }
+  .bar-row .name { width: 92px; flex-shrink: 0; color: var(--text-secondary); text-align: right; }
+  .bar-row .track { flex: 1; background: var(--gridline); border-radius: 4px; height: 16px; position: relative; }
+  .bar-row .fill { height: 100%; border-radius: 4px; }
+  .bar-row .val { width: 40px; flex-shrink: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  footer {
+    text-align: center; font-size: 11.5px; color: var(--text-muted);
+    margin-top: 28px;
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <b>DOMUS</b><span>Commerce · Dashboard WMS</span>
+  </div>
+  <div class="updated" id="updatedAt">Carregando dados…</div>
+</header>
+
+<div class="wrap">
+
+  <div class="filters" id="filterBar">
+    <button data-range="1">Hoje</button>
+    <button data-range="7" class="active">Últimos 7 dias</button>
+    <button data-range="30">Últimos 30 dias</button>
+    <button data-range="0">Tudo</button>
+  </div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="section" id="sec-recebimento">
+    <h2><span class="dot" style="background:var(--c-recebimento)"></span>Recebimento — leadtime (criação → finalização)</h2>
+    <div class="desc">Tempo entre a criação do recebimento e sua finalização (armazenagem concluída).</div>
+    <div id="body-recebimento"></div>
+  </div>
+
+  <div class="section" id="sec-armazenamento">
+    <h2><span class="dot" style="background:var(--c-armazenamento)"></span>Armazenamento — leadtime (requisição → cumprimento)</h2>
+    <div class="desc">Tempo entre a criação da requisição de armazenagem e seu cumprimento.</div>
+    <div id="body-armazenamento"></div>
+  </div>
+
+  <div class="section" id="sec-picking">
+    <h2><span class="dot" style="background:var(--c-picking)"></span>Picking</h2>
+    <div class="desc">Tempo médio por ordem separada e ranking de pickings por operador.</div>
+    <div id="body-picking"></div>
+  </div>
+
+  <div class="section" id="sec-packing">
+    <h2><span class="dot" style="background:var(--c-packing)"></span>Packing</h2>
+    <div class="desc">Tempo médio por ordem conferida/embalada e ranking de checkouts por operador.</div>
+    <div id="body-packing"></div>
+  </div>
+
+  <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+/* ============================================================
+   EDITE AQUI — cole os 4 links de CSV publicados do Google Sheets
+   (Arquivo > Compartilhar > Publicar na web > selecione a aba > CSV)
+   e ajuste as metas de cada KPI se quiser.
+   ============================================================ */
+const CONFIG = {
+  csv: {
+    recebimento:    "COLE_O_LINK_CSV_DA_ABA_RECEBIMENTO_AQUI",
+    armazenamento:  "COLE_O_LINK_CSV_DA_ABA_ARMAZENAMENTO_AQUI",
+    picking:        "COLE_O_LINK_CSV_DA_ABA_PICKING_AQUI",
+    packing:        "COLE_O_LINK_CSV_DA_ABA_PACKING_AQUI",
+  },
+  // metas em horas (recebimento/armazenamento) ou minutos (picking/packing)
+  thresholds: {
+    recebimento:   { good: 4,  warning: 8,  unit: "h"   },
+    armazenamento: { good: 1,  warning: 3,  unit: "h"   },
+    picking:       { good: 10, warning: 20, unit: "min" },
+    packing:       { good: 8,  warning: 15, unit: "min" },
+  },
+  trendDays: 14,
+};
+/* ============================================================
+   Fim da configuração. Não é necessário editar nada abaixo.
+   ============================================================ */
+
+const COLORS = {
+  recebimento: "#2E9BD6",
+  armazenamento: "#4A3AA7",
+  picking: "#C2467A",
+  packing: "#1B98AF",
+};
+
+// ---------- utilidades ----------
+function isPlaceholder(url) { return !url || url.indexOf("COLE_O_LINK") !== -1; }
+
+async function fetchCSV(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const text = await res.text();
+  return parseCSV(text);
+}
+
+// parser CSV simples (RFC4180: aspas e vírgulas dentro de campo)
+function parseCSV(text) {
+  const rows = [];
+  let row = [], field = "", inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += c;
+    } else {
+      if (c === '"') inQuotes = true;
+      else if (c === ',') { row.push(field); field = ""; }
+      else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ""; }
+      else if (c === '\r') { /* ignore */ }
+      else field += c;
+    }
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(v => v.trim() !== ""));
+}
+
+// encontra a linha de cabeçalho procurando a célula esperada na 1ª coluna
+function findHeaderRow(rows, firstColName) {
+  for (let i = 0; i < rows.length; i++) {
+    if ((rows[i][0] || "").trim().toLowerCase() === firstColName.toLowerCase()) return i;
+  }
+  return -1;
+}
+
+function rowsToObjects(rows, headerIdx) {
+  const headers = rows[headerIdx].map(h => h.trim());
+  const out = [];
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r[0] || !r[0].trim()) continue;
+    const obj = {};
+    headers.forEach((h, idx) => obj[h] = (r[idx] || "").trim());
+    out.push(obj);
+  }
+  return out;
+}
+
+// "DD/MM/AAAA HH:MM" ou "DD/MM/AAAA" + "HH:MM" -> Date
+function parseBrDateTime(dateStr, timeStr) {
+  if (!dateStr) return null;
+  const parts = dateStr.trim().split(" ");
+  const dPart = parts[0];
+  const tPart = timeStr !== undefined ? timeStr : (parts[1] || "00:00");
+  const [d, m, y] = dPart.split("/").map(Number);
+  if (!d || !m || !y) return null;
+  const [hh, mm] = (tPart || "00:00").split(":").map(Number);
+  return new Date(y, m - 1, d, hh || 0, mm || 0);
+}
+
+function fmtDateKey(d) { return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); }
+function fmtDateLabel(d) { return String(d.getDate()).padStart(2,"0") + "/" + String(d.getMonth()+1).padStart(2,"0"); }
+
+let RANGE_DAYS = 7;
+let RAW = { recebimento: null, armazenamento: null, picking: null, packing: null };
+
+function inRange(date) {
+  if (RANGE_DAYS === 0) return true;
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - RANGE_DAYS); cutoff.setHours(0,0,0,0);
+  return date >= cutoff;
+}
+
+// ---------- carregamento e parsing por seção ----------
+
+async function loadRecebimento() {
+  if (isPlaceholder(CONFIG.csv.recebimento)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.recebimento);
+  const hIdx = findHeaderRow(rows, "ID_Recebimento");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Recebimento não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx).filter(o => o.ID_Recebimento !== "REC-00123");
+  const items = [];
+  objs.forEach(o => {
+    const start = parseBrDateTime(o.Data_Criacao);
+    const end = parseBrDateTime(o.Data_Finalizacao);
+    if (start && end && end >= start) items.push({ start, end, hours: (end - start) / 3600000 });
+  });
+  return { items };
+}
+
+async function loadArmazenamento() {
+  if (isPlaceholder(CONFIG.csv.armazenamento)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.armazenamento);
+  const hIdx = findHeaderRow(rows, "ID_Requisicao");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Requisicao não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx).filter(o => o.ID_Requisicao !== "RQ-00987");
+  const items = [];
+  objs.forEach(o => {
+    const start = parseBrDateTime(o.Data_Criacao_Requisicao);
+    const end = parseBrDateTime(o.Data_Cumprimento);
+    if (start && end && end >= start) items.push({ start, end, hours: (end - start) / 3600000 });
+  });
+  return { items };
+}
+
+async function loadOperationSheet(url, expectFirstCol, startCol, endCol, orderCol, opCol, qtyCols) {
+  if (isPlaceholder(url)) return { setupNeeded: true };
+  const rows = await fetchCSV(url);
+  const hIdx = findHeaderRow(rows, expectFirstCol);
+  if (hIdx === -1) return { error: "Cabeçalho " + expectFirstCol + " não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx).filter(o => o.Numero_Ordem !== "ORD-45210");
+  const items = [];
+  objs.forEach(o => {
+    const start = parseBrDateTime(o.Data, o[startCol]);
+    const end = parseBrDateTime(o.Data, o[endCol]);
+    if (!start || !end) return;
+    let minutes = (end - start) / 60000;
+    if (minutes < 0) minutes += 24 * 60; // atravessou a meia-noite
+    items.push({
+      date: start,
+      minutes,
+      operador: o[opCol] || "—",
+      qty: qtyCols.map(c => Number(o[c]) || 0),
+    });
+  });
+  return { items };
+}
+
+// ---------- agregações ----------
+
+function dailyTrend(items, valueFn, days) {
+  const map = new Map();
+  items.forEach(it => {
+    const key = fmtDateKey(it.end || it.date);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(valueFn(it));
+  });
+  const today = new Date(); today.setHours(0,0,0,0);
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today); d.setDate(d.getDate() - i);
+    const key = fmtDateKey(d);
+    const vals = map.get(key) || [];
+    const avg = vals.length ? vals.reduce((a,b) => a+b, 0) / vals.length : null;
+    out.push({ date: d, avg, count: vals.length });
+  }
+  return out;
+}
+
+function avgOf(arr) { return arr.length ? arr.reduce((a,b)=>a+b,0) / arr.length : null; }
+
+function statusFor(value, thresholds) {
+  if (value == null) return "neutral";
+  if (value <= thresholds.good) return "good";
+  if (value <= thresholds.warning) return "warning";
+  return "critical";
+}
+function statusLabel(s) { return { good: "Dentro da meta", warning: "Atenção", critical: "Crítico", neutral: "Sem dados" }[s]; }
+
+// ---------- render: sparkline SVG ----------
+
+function renderTrendChart(container, data, color, unit, label) {
+  const w = 560, h = 160, padL = 34, padR = 10, padT = 14, padB = 24;
+  const vals = data.filter(d => d.avg != null).map(d => d.avg);
+  const maxV = vals.length ? Math.max(...vals) * 1.15 : 1;
+  const minV = 0;
+  const x = i => padL + (i / (data.length - 1)) * (w - padL - padR);
+  const y = v => padT + (1 - (v - minV) / (maxV - minV || 1)) * (h - padT - padB);
+
+  let path = "", area = "";
+  const pts = [];
+  data.forEach((d, i) => {
+    if (d.avg == null) return;
+    pts.push([x(i), y(d.avg), d]);
+  });
+  pts.forEach(([px, py], i) => { path += (i === 0 ? "M" : "L") + px.toFixed(1) + "," + py.toFixed(1) + " "; });
+  if (pts.length) {
+    area = "M" + pts[0][0].toFixed(1) + "," + (h-padB).toFixed(1) + " ";
+    pts.forEach(([px, py]) => area += "L" + px.toFixed(1) + "," + py.toFixed(1) + " ");
+    area += "L" + pts[pts.length-1][0].toFixed(1) + "," + (h-padB).toFixed(1) + " Z";
+  }
+
+  const gridLines = [0, 0.5, 1].map(f => {
+    const gy = padT + f * (h - padT - padB);
+    const val = (maxV * (1 - f)).toFixed(1);
+    return `<line x1="${padL}" x2="${w-padR}" y1="${gy}" y2="${gy}" stroke="var(--gridline)" stroke-width="1"/>
+            <text x="${padL-6}" y="${gy+3}" font-size="10" fill="var(--text-muted)" text-anchor="end">${val}</text>`;
+  }).join("");
+
+  const dots = pts.map(([px,py,d], i) => `<circle data-i="${i}" cx="${px}" cy="${py}" r="7" fill="transparent" class="hover-dot"/>
+            <circle cx="${px}" cy="${py}" r="3" fill="${color}"/>`).join("");
+
+  const xLabels = data.map((d,i) => i % Math.ceil(data.length/6) === 0
+    ? `<text x="${x(i)}" y="${h-6}" font-size="10" fill="var(--text-muted)" text-anchor="middle">${fmtDateLabel(d.date)}</text>` : "").join("");
+
+  container.innerHTML = `<div class="chart-holder">
+    <svg class="chart" viewBox="0 0 ${w} ${h}">
+      ${gridLines}
+      <path d="${area}" fill="${color}" opacity="0.12"/>
+      <path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      ${dots}
+      ${xLabels}
+    </svg>
+  </div>`;
+
+  const tooltip = document.getElementById("tooltip");
+  container.querySelectorAll(".hover-dot").forEach(dot => {
+    dot.addEventListener("mousemove", e => {
+      const i = Number(dot.getAttribute("data-i"));
+      const d = pts[i][2];
+      const rect = container.getBoundingClientRect();
+      tooltip.style.left = (rect.left + pts[i][0] / w * rect.width) + "px";
+      tooltip.style.top = (rect.top + pts[i][1] / h * rect.height + window.scrollY) + "px";
+      tooltip.style.opacity = 1;
+      tooltip.textContent = fmtDateLabel(d.date) + " — " + (d.avg != null ? d.avg.toFixed(1) + " " + unit : "sem dados") + " (" + d.count + " reg.)";
+    });
+    dot.addEventListener("mouseleave", () => tooltip.style.opacity = 0);
+  });
+}
+
+// ---------- render: ranking horizontal ----------
+
+function renderRanking(container, ranked, color, unit, metricLabel) {
+  if (!ranked.length) { container.innerHTML = `<div class="setup-msg">Sem dados de operadores no período selecionado.</div>`; return; }
+  const max = Math.max(...ranked.map(r => r.value));
+  const medals = ["🥇","🥈","🥉"];
+  let html = "";
+  ranked.slice(0, 8).forEach((r, i) => {
+    const pct = max ? (r.value / max * 100) : 0;
+    html += `<div class="bar-row">
+      <div class="name">${medals[i] || ""} ${r.name}</div>
+      <div class="track"><div class="fill" style="width:${pct}%;background:${color}"></div></div>
+      <div class="val">${r.value}</div>
+    </div>`;
+  });
+  container.innerHTML = `<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:4px">${metricLabel}</div>` + html;
+}
+
+// ---------- render: card KPI ----------
+
+function renderKPICard(id, label, value, unit, sub, color, status) {
+  const el = document.createElement("div");
+  el.className = "kpi-card";
+  el.style.setProperty("--accent", color);
+  el.innerHTML = `
+    <div class="label"><span>${label}</span><span class="badge ${status}">${statusLabel(status)}</span></div>
+    <div class="value">${value != null ? value.toFixed(1) + " " + unit : "—"}</div>
+    <div class="sub">${sub}</div>`;
+  document.getElementById("kpiGrid").appendChild(el);
+}
+
+function setupMessage(name) {
+  return `<div class="setup-msg">Ainda não configurado. Publique a aba <b>${name}</b> da planilha como CSV
+    (Arquivo → Compartilhar → Publicar na Web → selecione a aba → CSV) e cole o link em
+    <code>CONFIG.csv.${name.toLowerCase()}</code>, no topo do &lt;script&gt; deste arquivo.</div>`;
+}
+
+// ---------- orquestração ----------
+
+async function loadAll() {
+  const [rec, arm, pick, pack] = await Promise.all([
+    loadRecebimento().catch(e => ({ error: e.message })),
+    loadArmazenamento().catch(e => ({ error: e.message })),
+    loadOperationSheet(CONFIG.csv.picking, "Data", "Hora_Inicio", "Hora_Fim", "Numero_Ordem", "Operador", ["Pickings","Itens_Separados","Qtd_SKUs"]).catch(e => ({ error: e.message })),
+    loadOperationSheet(CONFIG.csv.packing, "Data", "Hora_Inicio", "Hora_Fim", "Numero_Ordem", "Operador", ["Checkouts_Realizados","Itens_Conferidos"]).catch(e => ({ error: e.message })),
+  ]);
+  RAW = { recebimento: rec, armazenamento: arm, picking: pick, packing: pack };
+  render();
+  document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+}
+
+function render() {
+  document.getElementById("kpiGrid").innerHTML = "";
+
+  // Recebimento
+  (function() {
+    const data = RAW.recebimento;
+    const body = document.getElementById("body-recebimento");
+    if (!data || data.setupNeeded) { renderKPICard("rec", "Recebimento — leadtime médio", null, "h", "Aguardando configuração", COLORS.recebimento, "neutral"); body.innerHTML = setupMessage("Recebimento"); return; }
+    if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+    const inR = data.items.filter(it => inRange(it.end));
+    const avg = avgOf(inR.map(it => it.hours));
+    const status = statusFor(avg, CONFIG.thresholds.recebimento);
+    renderKPICard("rec", "Recebimento — leadtime médio", avg, "h", inR.length + " finalizados no período", COLORS.recebimento, status);
+    const trend = dailyTrend(data.items, it => it.hours, CONFIG.trendDays);
+    body.innerHTML = `<div class="charts-row"><div id="rec-trend"></div><div><div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px">Leadtime médio diário (últimos ${CONFIG.trendDays} dias, em horas)</div></div></div>`;
+    renderTrendChart(document.getElementById("rec-trend"), trend, COLORS.recebimento, "h", "leadtime");
+  })();
+
+  // Armazenamento
+  (function() {
+    const data = RAW.armazenamento;
+    const body = document.getElementById("body-armazenamento");
+    if (!data || data.setupNeeded) { renderKPICard("arm", "Armazenamento — leadtime médio", null, "h", "Aguardando configuração", COLORS.armazenamento, "neutral"); body.innerHTML = setupMessage("Armazenamento"); return; }
+    if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+    const inR = data.items.filter(it => inRange(it.end));
+    const avg = avgOf(inR.map(it => it.hours));
+    const status = statusFor(avg, CONFIG.thresholds.armazenamento);
+    renderKPICard("arm", "Armazenamento — leadtime médio", avg, "h", inR.length + " requisições cumpridas no período", COLORS.armazenamento, status);
+    const trend = dailyTrend(data.items, it => it.hours, CONFIG.trendDays);
+    body.innerHTML = `<div class="charts-row"><div id="arm-trend"></div><div><div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px">Leadtime médio diário (últimos ${CONFIG.trendDays} dias, em horas)</div></div></div>`;
+    renderTrendChart(document.getElementById("arm-trend"), trend, COLORS.armazenamento, "h", "leadtime");
+  })();
+
+  // Picking
+  (function() {
+    const data = RAW.picking;
+    const body = document.getElementById("body-picking");
+    if (!data || data.setupNeeded) { renderKPICard("pick", "Picking — tempo médio/ordem", null, "min", "Aguardando configuração", COLORS.picking, "neutral"); body.innerHTML = setupMessage("Picking"); return; }
+    if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+    const inR = data.items.filter(it => inRange(it.date));
+    const avg = avgOf(inR.map(it => it.minutes));
+    const totalPickings = inR.reduce((s,it) => s + (it.qty[0] || 1), 0);
+    const status = statusFor(avg, CONFIG.thresholds.picking);
+    renderKPICard("pick", "Picking — tempo médio/ordem", avg, "min", totalPickings + " pickings no período", COLORS.picking, status);
+    const trend = dailyTrend(data.items.map(it => ({ end: it.date, ...it })), it => it.minutes, CONFIG.trendDays);
+    const byOp = new Map();
+    inR.forEach(it => byOp.set(it.operador, (byOp.get(it.operador) || 0) + (it.qty[0] || 1)));
+    const ranked = [...byOp.entries()].map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value);
+    body.innerHTML = `<div class="charts-row">
+      <div><div id="pick-trend"></div><div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">Tempo médio por ordem (últimos ${CONFIG.trendDays} dias, em minutos)</div></div>
+      <div id="pick-rank"></div></div>`;
+    renderTrendChart(document.getElementById("pick-trend"), trend, COLORS.picking, "min", "tempo médio");
+    renderRanking(document.getElementById("pick-rank"), ranked, COLORS.picking, "", "Ranking de pickings por operador (período selecionado)");
+  })();
+
+  // Packing
+  (function() {
+    const data = RAW.packing;
+    const body = document.getElementById("body-packing");
+    if (!data || data.setupNeeded) { renderKPICard("pack", "Packing — tempo médio/ordem", null, "min", "Aguardando configuração", COLORS.packing, "neutral"); body.innerHTML = setupMessage("Packing"); return; }
+    if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+    const inR = data.items.filter(it => inRange(it.date));
+    const avg = avgOf(inR.map(it => it.minutes));
+    const totalCheckouts = inR.reduce((s,it) => s + (it.qty[0] || 1), 0);
+    const status = statusFor(avg, CONFIG.thresholds.packing);
+    renderKPICard("pack", "Packing — tempo médio/ordem", avg, "min", totalCheckouts + " checkouts no período", COLORS.packing, status);
+    const trend = dailyTrend(data.items.map(it => ({ end: it.date, ...it })), it => it.minutes, CONFIG.trendDays);
+    const byOp = new Map();
+    inR.forEach(it => byOp.set(it.operador, (byOp.get(it.operador) || 0) + (it.qty[0] || 1)));
+    const ranked = [...byOp.entries()].map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value);
+    body.innerHTML = `<div class="charts-row">
+      <div><div id="pack-trend"></div><div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">Tempo médio por ordem (últimos ${CONFIG.trendDays} dias, em minutos)</div></div>
+      <div id="pack-rank"></div></div>`;
+    renderTrendChart(document.getElementById("pack-trend"), trend, COLORS.packing, "min", "tempo médio");
+    renderRanking(document.getElementById("pack-rank"), ranked, COLORS.packing, "", "Ranking de checkouts por operador (período selecionado)");
+  })();
+}
+
+document.getElementById("filterBar").addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  document.querySelectorAll("#filterBar button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  RANGE_DAYS = Number(btn.getAttribute("data-range"));
+  render();
+});
+
+loadAll();
+</script>
+</body>
+</html>
