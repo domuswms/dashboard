@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Armazenamento — DOMUS Dashboard WMS</title>
+<link rel="stylesheet" href="assets/common.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><b>DOMUS</b><span>Commerce · Dashboard WMS</span></div>
+  <div class="updated" id="updatedAt">Carregando dados…</div>
+</header>
+<nav class="sectors">
+  <a href="index.html">Visão geral</a>
+  <a href="recebimento.html">Recebimento</a>
+  <a href="armazenamento.html" class="active">Armazenamento</a>
+  <a href="picking.html">Picking</a>
+  <a href="packing.html">Packing</a>
+  <a href="expedicao.html">Expedição</a>
+</nav>
+
+<div class="wrap">
+  <div class="calibragem-banner" id="calibragemBanner"></div>
+
+  <div class="filters" id="filterBar">
+    <button data-range="1">Hoje</button>
+    <button data-range="7" class="active">Últimos 7 dias</button>
+    <button data-range="30">Últimos 30 dias</button>
+    <button data-range="0">Tudo</button>
+  </div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="section" id="sec-armazenamento">
+    <h2><span class="dot" style="background:var(--c-armazenamento)"></span>Armazenamento — leadtime (requisição → cumprimento)</h2>
+    <div class="desc">Tempo entre a criação da requisição de armazenagem e seu cumprimento.</div>
+    <div id="body-armazenamento"></div>
+  </div>
+
+  <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script>
+async function loadArmazenamento() {
+  if (isPlaceholder(CONFIG.csv.armazenamento)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.armazenamento);
+  const hIdx = findHeaderRow(rows, "ID_Requisicao");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Requisicao não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx).filter(o => o.ID_Requisicao !== "RQ-00987");
+  const items = [];
+  objs.forEach(o => {
+    const start = parseBrDateTime(o.Data_Criacao_Requisicao);
+    const end = parseBrDateTime(o.Data_Cumprimento);
+    if (start && end && end >= start) items.push({ start, end, hours: (end - start) / 3600000 });
+  });
+  return { items };
+}
+
+async function loadAll() {
+  const data = await loadArmazenamento().catch(e => ({ error: e.message }));
+  render(data);
+  document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+}
+
+function render(data) {
+  document.getElementById("kpiGrid").innerHTML = "";
+  const body = document.getElementById("body-armazenamento");
+  const thresholds = { good: 1, warning: 3 };
+
+  if (!data || data.setupNeeded) {
+    renderKPICard("kpiGrid", { label: "Armazenamento — leadtime médio", unit: "h", sub: "Aguardando configuração", color: "var(--c-armazenamento)" });
+    body.innerHTML = setupMessage("Armazenamento", "armazenamento");
+    return;
+  }
+  if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+
+  const inR = data.items.filter(it => inRange(it.end));
+  const avg = avgOf(inR.map(it => it.hours));
+  const status = avg == null ? "neutral" : (avg <= thresholds.good ? "good" : (avg <= thresholds.warning ? "warning" : "critical"));
+  renderKPICard("kpiGrid", { label: "Armazenamento — leadtime médio", value: avg, unit: "h", sub: inR.length + " requisições cumpridas no período", color: "var(--c-armazenamento)", status });
+  const trend = dailyTrend(data.items, it => it.hours, CONFIG.trendDays);
+  body.innerHTML = `<div class="charts-row"><div id="arm-trend"></div><div><div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px">Leadtime médio diário (últimos ${CONFIG.trendDays} dias, em horas)</div></div></div>`;
+  renderTrendChart(document.getElementById("arm-trend"), trend, "#4A3AA7", "h", "leadtime");
+}
+
+renderCalibragemBanner();
+setupFilterBar(() => loadAll());
+loadAll();
+scheduleAutoRefresh(loadAll);
+</script>
+</body>
+</html>

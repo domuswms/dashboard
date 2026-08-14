@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Picking — DOMUS Dashboard WMS</title>
+<link rel="stylesheet" href="assets/common.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><b>DOMUS</b><span>Commerce · Dashboard WMS</span></div>
+  <div class="updated" id="updatedAt">Carregando dados…</div>
+</header>
+<nav class="sectors">
+  <a href="index.html">Visão geral</a>
+  <a href="recebimento.html">Recebimento</a>
+  <a href="armazenamento.html">Armazenamento</a>
+  <a href="picking.html" class="active">Picking</a>
+  <a href="packing.html">Packing</a>
+  <a href="expedicao.html">Expedição</a>
+</nav>
+
+<div class="wrap">
+  <div class="calibragem-banner" id="calibragemBanner"></div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="section">
+    <h2><span class="dot" style="background:var(--c-picking)"></span>Picking — aguardando integração</h2>
+    <div class="desc">Nenhum dos 5 KPIs abaixo é calculável ainda — o Apps Script só integra Recebimento e Packing até agora. Assim que as amostras dos endpoints chegarem, estas fontes já ligam os cálculos:</div>
+    <ul class="limitacoes">
+      <li><b>Concluído até 12h</b> — precisa de <code>PerformanceUsuario</code> (picking) com horário por ordem.</li>
+      <li><b>Primeira separação do dia</b> — precisa de <code>PerformanceUsuario</code>/<code>ListarOrdem</code> com timestamp de início.</li>
+      <li><b>Tempo médio por ordem</b> — campo nativo do <code>ListarOrdem</code>.</li>
+      <li><b>Ordens travadas por falha</b> — <code>ListarFalhasOrdens</code>.</li>
+      <li><b>Espera na fila</b> — diferença entre emissão (<code>ListarEmissao</code>) e início do picking.</li>
+    </ul>
+    <div class="blocked-msg" style="margin-top:4px">
+      <b>Canais operados fora do WMS.</b> Parte do volume separado pela mesma equipe não passa pelo sistema
+      e não vai aparecer em nenhum destes indicadores quando forem ligados. Os KPIs de produtividade serão,
+      portanto, um piso — a diferença se concentra nas horas de pico.
+    </div>
+  </div>
+
+  <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
+</div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script>
+const M = CONFIG.metas.picking;
+renderKPICard("kpiGrid", { label: "Concluído até 12h", blocked: true, blockedReason: `Meta: ≥${M.concluidoAte12hPct.meta}% · Referência 13/08: ${M.concluidoAte12hPct.referencia1308}. Fonte: PerformanceUsuario (picking).`, color: "var(--c-picking)" });
+renderKPICard("kpiGrid", { label: "Primeira separação do dia", blocked: true, blockedReason: `Meta: ≤${M.primeiraSeparacao.meta} · Referência 13/08: ${M.primeiraSeparacao.referencia1308}. Fonte: PerformanceUsuario/ListarOrdem.`, color: "var(--c-picking)" });
+renderKPICard("kpiGrid", { label: "Tempo médio por ordem", blocked: true, blockedReason: `Meta: ≤${M.tempoMedioPorOrdem.meta} min · Referência 13/08: ${M.tempoMedioPorOrdem.referencia1308}. Fonte: campo nativo do ListarOrdem.`, color: "var(--c-picking)" });
+renderKPICard("kpiGrid", { label: "Ordens travadas por falha", blocked: true, blockedReason: `Meta: ≤${M.ordensTravadasMax.meta} · Referência 13/08: ${M.ordensTravadasMax.referencia1308}. Fonte: ListarFalhasOrdens.`, color: "var(--c-picking)" });
+renderKPICard("kpiGrid", { label: "Espera na fila", blocked: true, blockedReason: `Meta: ≤${M.esperaFilaMax.meta} min · Referência 13/08: ${M.esperaFilaMax.referencia1308}. Fonte: emissão (ListarEmissao) → início do picking.`, color: "var(--c-picking)" });
+
+renderCalibragemBanner();
+document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+</script>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Recebimento — DOMUS Dashboard WMS</title>
+<link rel="stylesheet" href="assets/common.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><b>DOMUS</b><span>Commerce · Dashboard WMS</span></div>
+  <div class="updated" id="updatedAt">Carregando dados…</div>
+</header>
+<nav class="sectors">
+  <a href="index.html">Visão geral</a>
+  <a href="recebimento.html" class="active">Recebimento</a>
+  <a href="armazenamento.html">Armazenamento</a>
+  <a href="picking.html">Picking</a>
+  <a href="packing.html">Packing</a>
+  <a href="expedicao.html">Expedição</a>
+</nav>
+
+<div class="wrap">
+  <div class="calibragem-banner" id="calibragemBanner"></div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="section" id="sec-recebimento">
+    <h2><span class="dot" style="background:var(--c-recebimento)"></span>Recebimento — mix e mix por tipo</h2>
+    <div class="desc">Volumes e valor em nota dos RBs recebidos, e mix por tipo (heurística).</div>
+    <div id="body-recebimento"></div>
+  </div>
+
+  <div class="section">
+    <h2>Bloqueio conhecido</h2>
+    <div class="blocked-msg">
+      <b>Data(I)FinalizadoRecebimento só traz data, sem hora → tempo de ciclo não é calculável.</b>
+      RBs finalizados no dia, volumes em aberto no fim do dia e valor imobilizado em RB aberto
+      dependem de status e data/hora de criação e finalização, que não vêm no endpoint
+      <code>webServiceGetInfosRecebimento</code> usado hoje. Solicitar o campo à eShip (ou
+      <code>PerformanceUsuario</code>/<code>ListarRecebimento</code>) para liberar esses três KPIs.
+    </div>
+  </div>
+
+  <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script>
+// Schema real do webServiceGetInfosRecebimento (via Apps Script v3):
+// ID_Recebimento, Codigo, Doc_Recebimento, Tipo_Provavel, Quantidade_Volumes,
+// Valor_Total, ... Status_Recebimento/Data_Criacao/Data_Finalizacao/Operador
+// reservadas (vazias até o retorno de PerformanceUsuario).
+async function loadRecebimento() {
+  if (isPlaceholder(CONFIG.csv.recebimento)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.recebimento);
+  const hIdx = findHeaderRow(rows, "ID_Recebimento");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Recebimento não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx);
+  const items = objs.map(o => ({
+    id: o.ID_Recebimento, codigo: o.Codigo, tipo: o.Tipo_Provavel || "Indefinido",
+    volumes: Number(o.Quantidade_Volumes) || 0, valor: Number(o.Valor_Total) || 0,
+  }));
+  return { items };
+}
+
+async function loadAll() {
+  const data = await loadRecebimento().catch(e => ({ error: e.message }));
+  render(data);
+  document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+}
+
+function render(data) {
+  document.getElementById("kpiGrid").innerHTML = "";
+  const body = document.getElementById("body-recebimento");
+  const M = CONFIG.metas.recebimento;
+
+  if (!data || data.setupNeeded) {
+    renderKPICard("kpiGrid", { label: "Volumes recebidos", color: "var(--c-recebimento)" });
+    renderKPICard("kpiGrid", { label: "Valor em nota", color: "var(--c-recebimento)" });
+    renderKPICard("kpiGrid", { label: "RBs finalizados no dia", blocked: true, blockedReason: "Sem status/data de criação no endpoint atual.", color: "var(--c-recebimento)" });
+    renderKPICard("kpiGrid", { label: "Volumes em aberto no fim do dia", blocked: true, blockedReason: "Sem status no endpoint atual.", color: "var(--c-recebimento)" });
+    body.innerHTML = setupMessage("Recebimento", "recebimento");
+    return;
+  }
+  if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+
+  const items = data.items;
+  const totalVolumes = items.reduce((s, it) => s + it.volumes, 0);
+  const totalValor = items.reduce((s, it) => s + it.valor, 0);
+  const crossDocking = items.filter(it => it.tipo.indexOf("Cross-Docking") !== -1).length;
+  const mixPct = items.length ? (crossDocking / items.length * 100) : null;
+
+  renderKPICard("kpiGrid", { label: "Volumes recebidos", value: totalVolumes, sub: items.length + " RBs na planilha", color: "var(--c-recebimento)", status: "info" });
+  renderKPICard("kpiGrid", { label: "Valor em nota", value: "R$ " + totalValor.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2}), sub: items.length + " RBs na planilha", color: "var(--c-recebimento)", status: "info" });
+  renderKPICard("kpiGrid", { label: "Mix cross-docking", value: mixPct, unit: "%", sub: crossDocking + " de " + items.length + " RBs (heurística por Doc_Recebimento)", color: "var(--c-recebimento)", status: "info" });
+  renderKPICard("kpiGrid", { label: "RBs finalizados no dia", blocked: true, blockedReason: "Meta: ≥" + M.rbsFinalizadosPct.meta + "% · Referência 13/08: " + M.rbsFinalizadosPct.referencia1308 + ". Sem status/data de criação no endpoint atual.", color: "var(--c-recebimento)" });
+
+  const byTipo = new Map();
+  items.forEach(it => byTipo.set(it.tipo, (byTipo.get(it.tipo) || 0) + 1));
+  const ranked = [...byTipo.entries()].map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value);
+  body.innerHTML = `<div id="rec-tipo"></div>`;
+  renderRanking(document.getElementById("rec-tipo"), ranked, "var(--c-recebimento)", "", "Mix por tipo — RBs (heurística, confirmar com a operação)");
+}
+
+renderCalibragemBanner();
+loadAll();
+scheduleAutoRefresh(loadAll);
+</script>
+</body>
+</html>

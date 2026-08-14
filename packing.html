@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Packing — DOMUS Dashboard WMS</title>
+<link rel="stylesheet" href="assets/common.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><b>DOMUS</b><span>Commerce · Dashboard WMS</span></div>
+  <div class="updated" id="updatedAt">Carregando dados…</div>
+</header>
+<nav class="sectors">
+  <a href="index.html">Visão geral</a>
+  <a href="recebimento.html">Recebimento</a>
+  <a href="armazenamento.html">Armazenamento</a>
+  <a href="picking.html">Picking</a>
+  <a href="packing.html" class="active">Packing</a>
+  <a href="expedicao.html">Expedição</a>
+</nav>
+
+<div class="wrap">
+  <div class="calibragem-banner" id="calibragemBanner"></div>
+
+  <div class="filters" id="filterBar">
+    <button data-range="1">Hoje</button>
+    <button data-range="7" class="active">Últimos 7 dias</button>
+    <button data-range="30">Últimos 30 dias</button>
+    <button data-range="0">Tudo</button>
+  </div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="section" id="sec-packing">
+    <h2><span class="dot" style="background:var(--c-packing)"></span>Packing — itens conferidos e ranking por operador</h2>
+    <div class="desc">1 linha do CSV = 1 item conferido. "Posto" usa Operador_Nome como proxy — não há campo de posto físico separado no endpoint atual.</div>
+    <div id="body-packing"></div>
+  </div>
+
+  <div class="section">
+    <h2>Nota sobre o fator multivolume</h2>
+    <div class="setup-msg">Calculado aqui como itens conferidos ÷ ordens distintas — uma aproximação. A definição original
+    (Checkouts ÷ OrdensConferidas) conta por volume/pacote; nosso export é por produto/item, então pode não bater
+    exatamente com o valor do eShip quando uma ordem tem múltiplos itens no mesmo volume.</div>
+  </div>
+
+  <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script>
+// Schema real do webServiceGetConferencia (via Apps Script v3): 1 linha = 1
+// item conferido. Data_Hora_Iniciar/Concluir vêm quase sempre no mesmo
+// segundo (não medem tempo de conferência), então usamos Data_Hora_Scan
+// para ritmo, ordens/hora e janelas de horário.
+async function loadPacking() {
+  if (isPlaceholder(CONFIG.csv.packing)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.packing);
+  const hIdx = findHeaderRow(rows, "ID_Checkout");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Checkout não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx);
+  const items = [];
+  objs.forEach(o => {
+    const scan = parseBrDateTimeSec(o.Data_Hora_Scan);
+    if (!scan) return;
+    items.push({ date: scan, operador: o.Operador_Nome || "—", ordem: o.ID_Ordem, qty: Number(o.Quantidade) || 1 });
+  });
+  return { items };
+}
+
+async function loadAll() {
+  const data = await loadPacking().catch(e => ({ error: e.message }));
+  render(data);
+  document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+}
+
+function render(data) {
+  document.getElementById("kpiGrid").innerHTML = "";
+  const body = document.getElementById("body-packing");
+  const M = CONFIG.metas.packing;
+
+  if (!data || data.setupNeeded) {
+    ["Itens conferidos","Ritmo entre bipagens (mediana)","Ordens conferidas","Fator multivolume","Primeiro checkout do dia","Conferido até 17:30"].forEach(l =>
+      renderKPICard("kpiGrid", { label: l, sub: "Aguardando configuração", color: "var(--c-packing)" }));
+    renderKPICard("kpiGrid", { label: "Conversão picking → checkout", blocked: true, blockedReason: "Depende da integração de Picking.", color: "var(--c-packing)" });
+    body.innerHTML = setupMessage("Packing", "packing");
+    return;
+  }
+  if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
+
+  const inR = data.items.filter(it => inRange(it.date));
+  const ritmo = ritmoBipagens(inR);
+  const ritmoStatus = statusFor(ritmo, 15, "max");
+  renderKPICard("kpiGrid", { label: "Itens conferidos", value: inR.length, sub: "no período selecionado", color: "var(--c-packing)", status: "info" });
+  renderKPICard("kpiGrid", { label: "Ritmo entre bipagens (mediana)", value: ritmo, unit: "s", sub: "menor é melhor", color: "var(--c-packing)", status: ritmoStatus });
+
+  const distinctOrdens = new Set(inR.map(it => it.ordem));
+  renderKPICard("kpiGrid", { label: "Ordens conferidas", value: distinctOrdens.size, sub: "ordens distintas no período", color: "var(--c-packing)", status: "info" });
+
+  const fatorMultivolume = distinctOrdens.size ? inR.length / distinctOrdens.size : null;
+  renderKPICard("kpiGrid", { label: "Fator multivolume (proxy)", value: fatorMultivolume, sub: "itens ÷ ordens distintas — ver nota abaixo", color: "var(--c-packing)", status: "info" });
+
+  // Ordens/hora por posto (operador como proxy de posto): distintas ordens
+  // ÷ horas entre primeira e última bipagem do operador no período.
+  const byOp = new Map();
+  inR.forEach(it => { if (!byOp.has(it.operador)) byOp.set(it.operador, []); byOp.get(it.operador).push(it); });
+  const ordensHoraRanked = [];
+  byOp.forEach((its, operador) => {
+    const datas = its.map(it => it.date).sort((a,b) => a - b);
+    const span = (datas[datas.length - 1] - datas[0]) / 3600000;
+    const ordensDistintas = new Set(its.map(it => it.ordem)).size;
+    if (span > 0) ordensHoraRanked.push({ name: operador, value: Math.round((ordensDistintas / span) * 10) / 10 });
+  });
+  ordensHoraRanked.sort((a,b) => b.value - a.value);
+  const melhorOrdensHora = ordensHoraRanked.length ? ordensHoraRanked[0].value : null;
+  renderKPICard("kpiGrid", { label: "Ordens/hora por posto (melhor)", value: melhorOrdensHora, unit: "ordens/h", sub: "maior é melhor", color: "var(--c-packing)", status: statusFor(melhorOrdensHora, M.ordensHoraPorPostoMin.meta, "min"), metaLine: metaLineFor(M.ordensHoraPorPostoMin) });
+
+  // Primeiro checkout do dia (hoje especificamente, não o período filtrado)
+  const hoje = new Date();
+  const itemsHoje = data.items.filter(it => isSameDay(it.date, hoje));
+  const primeiroHoje = itemsHoje.length ? itemsHoje.reduce((min, it) => it.date < min ? it.date : min, itemsHoje[0].date) : null;
+  renderKPICard("kpiGrid", { label: "Primeiro checkout do dia", value: primeiroHoje ? fmtHHMM(primeiroHoje) : "—", sub: primeiroHoje ? "hoje" : "sem checkouts hoje ainda", color: "var(--c-packing)", status: primeiroHoje ? statusFor(primeiroHoje.getHours()*60+primeiroHoje.getMinutes(), 8*60+30, "max") : "neutral", metaLine: metaLineFor(M.primeiroCheckout) });
+
+  // Conferido até 17:30: % de ordens (distintas, no período) cuja última
+  // bipagem do dia foi até as 17:30.
+  const byOrdemDia = new Map();
+  inR.forEach(it => {
+    const key = it.ordem + "|" + fmtDateKey(it.date);
+    if (!byOrdemDia.has(key) || byOrdemDia.get(key) < it.date) byOrdemDia.set(key, it.date);
+  });
+  let dentro = 0, total = 0;
+  byOrdemDia.forEach(ultimaBipagem => {
+    total++;
+    const minutosDoDia = ultimaBipagem.getHours() * 60 + ultimaBipagem.getMinutes();
+    if (minutosDoDia <= 17 * 60 + 30) dentro++;
+  });
+  const pctAte1730 = total ? (dentro / total * 100) : null;
+  renderKPICard("kpiGrid", { label: "Conferido até 17:30", value: pctAte1730, unit: "%", sub: dentro + " de " + total + " ordens-dia", color: "var(--c-packing)", status: statusFor(pctAte1730, M.conferidoAte1730Pct.meta, "min"), metaLine: metaLineFor(M.conferidoAte1730Pct) });
+
+  renderKPICard("kpiGrid", { label: "Conversão picking → checkout", blocked: true, blockedReason: `Meta: ≥${M.conversaoPickingCheckoutMin.meta}% · Referência 13/08: ${M.conversaoPickingCheckoutMin.referencia1308}. Depende da integração de Picking (pickings do dia).`, color: "var(--c-packing)" });
+
+  const trend = dailyTrend(data.items.map(it => ({ end: it.date, val: 1 })), it => it.val, CONFIG.trendDays);
+  const trendSum = trend.map(t => ({ ...t, avg: t.count || null }));
+  const rankedItens = [...byOp.entries()].map(([name, its]) => ({ name, value: its.reduce((s,it)=>s+it.qty,0) })).sort((a,b) => b.value - a.value);
+  body.innerHTML = `<div class="charts-row">
+    <div><div id="pack-trend"></div><div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">Itens conferidos por dia (últimos ${CONFIG.trendDays} dias)</div></div>
+    <div>
+      <div id="pack-rank"></div>
+      <div id="pack-rank-hora" style="margin-top:16px"></div>
+    </div></div>`;
+  renderTrendChart(document.getElementById("pack-trend"), trendSum, "#1B98AF", "itens", "itens conferidos");
+  renderRanking(document.getElementById("pack-rank"), rankedItens, "#1B98AF", "", "Itens conferidos por operador (período selecionado)");
+  renderRanking(document.getElementById("pack-rank-hora"), ordensHoraRanked, "#1B98AF", "", "Ordens/hora por posto (período selecionado)");
+}
+
+renderCalibragemBanner();
+setupFilterBar(() => loadAll());
+loadAll();
+scheduleAutoRefresh(loadAll);
+</script>
+</body>
+</html>

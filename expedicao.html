@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expedição — DOMUS Dashboard WMS</title>
+<link rel="stylesheet" href="assets/common.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><b>DOMUS</b><span>Commerce · Dashboard WMS</span></div>
+  <div class="updated" id="updatedAt">Carregando dados…</div>
+</header>
+<nav class="sectors">
+  <a href="index.html">Visão geral</a>
+  <a href="recebimento.html">Recebimento</a>
+  <a href="armazenamento.html">Armazenamento</a>
+  <a href="picking.html">Picking</a>
+  <a href="packing.html">Packing</a>
+  <a href="expedicao.html" class="active">Expedição</a>
+</nav>
+
+<div class="wrap">
+  <div class="calibragem-banner" id="calibragemBanner"></div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="section">
+    <h2><span class="dot" style="background:var(--c-expedicao)"></span>Expedição — setor sem integração com o WMS</h2>
+    <div class="desc">Nenhum destes KPIs tem fonte automática hoje. Todos dependem de horário de coleta anotado
+    manualmente pela operação e/ou do export ML "Vendas BR".</div>
+    <ul class="limitacoes">
+      <li><b>Horário de coleta não existe no WMS.</b> <code>Datadoembarque</code> fica vazio em parte das ordens
+        e, quando preenchido, traz a finalização do embarque, não a coleta. <code>DataExpedição(F)</code> repete
+        o mesmo timestamp para todo o embarque. <code>N°Coleta</code> é um ID único por ordem, não agrupa coleta.
+        As janelas precisam ser informadas manualmente.</li>
+      <li><b>Pedidos multivolume não explicam ausências</b> — testado em 13/08: números pendentes não aparecem
+        em nenhum outro campo do WMS, e nenhum comprador tem mais de uma venda pendente (sem venda-irmã de um
+        mesmo pacote).</li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h2>Como começar a rastrear já</h2>
+    <div class="setup-msg">
+      Se quiser medir estes 3 KPIs enquanto não há integração automática, posso preparar uma aba de entrada manual
+      na planilha (como fizemos para Armazenamento), com colunas: <code>Data</code>, <code>Pacotes_Nao_Pronto</code>,
+      <code>Vendas_Canceladas_Despachadas</code>, <code>Ordens_Fora_Janela</code>, <code>Observacao</code>. É só
+      preencher 1 linha por dia. Me avisa se quiser que eu adicione essa aba ao template e ligue esta página a ela.
+    </div>
+  </div>
+
+  <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
+</div>
+
+<script src="assets/config.js"></script>
+<script src="assets/common.js"></script>
+<script>
+const M = CONFIG.metas.expedicao;
+renderKPICard("kpiGrid", { label: 'Pacotes "não estava pronto" na coleta', blocked: true, blockedReason: `Meta: ${M.pacotesNaoProntoMax.meta} · Referência 13/08: ${M.pacotesNaoProntoMax.referencia1308}. Sem fonte automática — depende de registro manual da operação.`, color: "var(--c-expedicao)" });
+renderKPICard("kpiGrid", { label: "Vendas canceladas despachadas", blocked: true, blockedReason: `Meta: ${M.vendasCanceladasMax.meta} · Referência 13/08: ${M.vendasCanceladasMax.referencia1308}. Fonte: export ML "Vendas BR" cruzado com expedição.`, color: "var(--c-expedicao)" });
+renderKPICard("kpiGrid", { label: "Ordens bipadas fora da janela", blocked: true, blockedReason: `Meta: ${M.ordensForaJanelaMax.meta} · Referência 13/08: ${M.ordensForaJanelaMax.referencia1308}. Depende de horário de coleta anotado manualmente.`, color: "var(--c-expedicao)" });
+
+renderCalibragemBanner();
+document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+</script>
+</body>
+</html>
