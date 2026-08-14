@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Expedição — DOMUS Dashboard WMS</title>
-<link rel="stylesheet" href="assets/common.css">
+<link rel="stylesheet" href="assets/common.css?v=20260814d">
 </head>
 <body>
 
@@ -54,8 +54,29 @@
   <footer>DOMUS Commerce — Dashboard WMS — Uso Interno</footer>
 </div>
 
-<script src="assets/config.js"></script>
-<script src="assets/common.js"></script>
+<script src="assets/config.js?v=20260814d"></script>
+<script src="assets/common.js?v=20260814d"></script>
+<script>
+/* Guarda de versão: se o assets/common.js servido for uma versão antiga (arquivo
+   não substituído no repositório ou cache do navegador/GitHub), as funções novas
+   não existem e o erro que aparecia era críptico ("parseNum is not defined").
+   Aqui isso vira um aviso explicando exatamente o que fazer. */
+(function () {
+  var novas = ["parseNum", "parseDateFlexible", "renderDiagnostico"];
+  var faltando = novas.filter(function (f) { return typeof window[f] !== "function"; });
+  if (!faltando.length) return;
+  var alvo = document.querySelector(".wrap");
+  if (alvo) alvo.insertAdjacentHTML("afterbegin",
+    '<div class="stale-warning"><b>O arquivo assets/common.js está desatualizado</b>' +
+    'A página carregou, mas o <code>common.js</code> servido é de uma versão anterior ' +
+    '(faltam: ' + faltando.join(", ") + ').<br><br>' +
+    '<b style="display:inline">Como resolver:</b> confirme no GitHub que <code>assets/common.js</code> ' +
+    'foi realmente substituído pelo arquivo novo — abra o arquivo no repositório e procure por ' +
+    '<code>function parseNum</code>. Se não encontrar, refaça o upload da pasta <code>assets</code>. ' +
+    'Se encontrar, é cache: recarregue com <code>Ctrl+Shift+R</code> (ou <code>Cmd+Shift+R</code>).</div>');
+  throw new Error("common.js desatualizado - execucao interrompida");
+})();
+</script>
 <script>
 const M = CONFIG.metas.expedicao;
 renderKPICard("kpiGrid", { label: 'Pacotes "não estava pronto" na coleta', blocked: true, blockedReason: `Meta: ${M.pacotesNaoProntoMax.meta} · Referência 13/08: ${M.pacotesNaoProntoMax.referencia1308}. Sem fonte automática — depende de registro manual da operação.`, color: "var(--c-expedicao)" });
