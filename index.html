@@ -118,6 +118,7 @@
   .badge.warning { background: var(--status-warning-bg); color: var(--status-warning); }
   .badge.critical { background: var(--status-critical-bg); color: var(--status-critical); }
   .badge.neutral { background: var(--surface-alt); color: var(--text-muted); }
+  .badge.info { background: var(--surface-alt); color: var(--brand-dark); }
 
   .section {
     background: var(--surface);
@@ -184,8 +185,8 @@
   <div class="kpi-grid" id="kpiGrid"></div>
 
   <div class="section" id="sec-recebimento">
-    <h2><span class="dot" style="background:var(--c-recebimento)"></span>Recebimento — leadtime (criação → finalização)</h2>
-    <div class="desc">Tempo entre a criação do recebimento e sua finalização (armazenagem concluída).</div>
+    <h2><span class="dot" style="background:var(--c-recebimento)"></span>Recebimento — volumes e valor</h2>
+    <div class="desc">Volumes e valor em nota dos RBs recebidos. Leadtime, aging e volumes por operador ainda não disponíveis — dependem do retorno de PerformanceUsuario (recebimento).</div>
     <div id="body-recebimento"></div>
   </div>
 
@@ -203,7 +204,7 @@
 
   <div class="section" id="sec-packing">
     <h2><span class="dot" style="background:var(--c-packing)"></span>Packing</h2>
-    <div class="desc">Tempo médio por ordem conferida/embalada e ranking de checkouts por operador.</div>
+    <div class="desc">Itens conferidos, ritmo entre bipagens e ranking por operador.</div>
     <div id="body-packing"></div>
   </div>
 
@@ -220,17 +221,16 @@
    ============================================================ */
 const CONFIG = {
   csv: {
-    recebimento:    "COLE_O_LINK_CSV_DA_ABA_RECEBIMENTO_AQUI",
+    recebimento:    "https://docs.google.com/spreadsheets/d/e/2PACX-1vREKBy8dFMMnoRUyU_zTIqdbo_EM50YAYaNLXKAVG6izow-URMaHNNWSGcU7FCU5kE4_npkCOD6Ez6S/pub?gid=1489011514&single=true&output=csv",
     armazenamento:  "COLE_O_LINK_CSV_DA_ABA_ARMAZENAMENTO_AQUI",
     picking:        "COLE_O_LINK_CSV_DA_ABA_PICKING_AQUI",
-    packing:        "COLE_O_LINK_CSV_DA_ABA_PACKING_AQUI",
+    packing:        "https://docs.google.com/spreadsheets/d/e/2PACX-1vREKBy8dFMMnoRUyU_zTIqdbo_EM50YAYaNLXKAVG6izow-URMaHNNWSGcU7FCU5kE4_npkCOD6Ez6S/pub?gid=2115645361&single=true&output=csv",
   },
-  // metas em horas (recebimento/armazenamento) ou minutos (picking/packing)
+  // metas em horas (armazenamento/picking) ou segundos (packing — ritmo entre bipagens)
   thresholds: {
-    recebimento:   { good: 4,  warning: 8,  unit: "h"   },
     armazenamento: { good: 1,  warning: 3,  unit: "h"   },
     picking:       { good: 10, warning: 20, unit: "min" },
-    packing:       { good: 8,  warning: 15, unit: "min" },
+    packing:       { good: 15, warning: 30, unit: "s"   },
   },
   trendDays: 14,
 };
@@ -311,6 +311,24 @@ function parseBrDateTime(dateStr, timeStr) {
   return new Date(y, m - 1, d, hh || 0, mm || 0);
 }
 
+// "DD/MM/AAAA HH:MM:SS" -> Date (com segundos — o Apps Script grava Data_Hora_Scan
+// nesse formato, e o ritmo entre bipagens só faz sentido com precisão de segundos)
+function parseBrDateTimeSec(str) {
+  if (!str) return null;
+  const [dPart, tPart] = str.trim().split(" ");
+  const [d, m, y] = (dPart || "").split("/").map(Number);
+  if (!d || !m || !y) return null;
+  const [hh, mm, ss] = (tPart || "00:00:00").split(":").map(Number);
+  return new Date(y, m - 1, d, hh || 0, mm || 0, ss || 0);
+}
+
+function median(arr) {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
 function fmtDateKey(d) { return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); }
 function fmtDateLabel(d) { return String(d.getDate()).padStart(2,"0") + "/" + String(d.getMonth()+1).padStart(2,"0"); }
 
@@ -325,18 +343,24 @@ function inRange(date) {
 
 // ---------- carregamento e parsing por seção ----------
 
+// Schema real do webServiceGetInfosRecebimento (via Apps Script v2/v3):
+// ID_Recebimento, Codigo, Doc_Recebimento, Tipo_Provavel, Quantidade_Volumes,
+// Valor_Total, ... Status_Recebimento/Data_Criacao/Data_Finalizacao/Operador
+// reservadas (vazias até o retorno de PerformanceUsuario). Sem leadtime por
+// enquanto — só volumes/valor/tipo.
 async function loadRecebimento() {
   if (isPlaceholder(CONFIG.csv.recebimento)) return { setupNeeded: true };
   const rows = await fetchCSV(CONFIG.csv.recebimento);
   const hIdx = findHeaderRow(rows, "ID_Recebimento");
   if (hIdx === -1) return { error: "Cabeçalho ID_Recebimento não encontrado no CSV." };
-  const objs = rowsToObjects(rows, hIdx).filter(o => o.ID_Recebimento !== "REC-00123");
-  const items = [];
-  objs.forEach(o => {
-    const start = parseBrDateTime(o.Data_Criacao);
-    const end = parseBrDateTime(o.Data_Finalizacao);
-    if (start && end && end >= start) items.push({ start, end, hours: (end - start) / 3600000 });
-  });
+  const objs = rowsToObjects(rows, hIdx);
+  const items = objs.map(o => ({
+    id: o.ID_Recebimento,
+    codigo: o.Codigo,
+    tipo: o.Tipo_Provavel || "Indefinido",
+    volumes: Number(o.Quantidade_Volumes) || 0,
+    valor: Number(o.Valor_Total) || 0,
+  }));
   return { items };
 }
 
@@ -378,6 +402,54 @@ async function loadOperationSheet(url, expectFirstCol, startCol, endCol, orderCo
   return { items };
 }
 
+// Schema real do webServiceGetConferencia (via Apps Script v3): cada linha é
+// 1 item conferido (1 produto de 1 ordem). Data_Hora_Iniciar/Concluir vêm
+// quase sempre no mesmo segundo (não medem tempo de conferência — só o
+// instante da bipagem), então o ritmo real é calculado aqui como a mediana
+// do intervalo entre bipagens consecutivas do MESMO operador, usando
+// Data_Hora_Scan.
+async function loadPacking() {
+  if (isPlaceholder(CONFIG.csv.packing)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.packing);
+  const hIdx = findHeaderRow(rows, "ID_Checkout");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Checkout não encontrado no CSV." };
+  const objs = rowsToObjects(rows, hIdx);
+  const items = [];
+  objs.forEach(o => {
+    const scan = parseBrDateTimeSec(o.Data_Hora_Scan);
+    if (!scan) return;
+    items.push({
+      date: scan,
+      operador: o.Operador_Nome || "—",
+      setor: o.Setor || "",
+      ordem: o.ID_Ordem,
+      produto: o.Produto_Codigo,
+      qty: Number(o.Quantidade) || 1,
+    });
+  });
+  return { items };
+}
+
+// Mediana entre bipagens: agrupa por operador, ordena por horário, calcula
+// deltas entre bipagens consecutivas (ignora gaps > 10min — provável pausa,
+// troca de turno ou virada do dia, não ritmo de trabalho).
+function ritmoBipagens(items) {
+  const byOp = new Map();
+  items.forEach(it => {
+    if (!byOp.has(it.operador)) byOp.set(it.operador, []);
+    byOp.get(it.operador).push(it.date);
+  });
+  const deltas = [];
+  byOp.forEach(datas => {
+    datas.sort((a, b) => a - b);
+    for (let i = 1; i < datas.length; i++) {
+      const seg = (datas[i] - datas[i - 1]) / 1000;
+      if (seg > 0 && seg <= 600) deltas.push(seg);
+    }
+  });
+  return median(deltas);
+}
+
 // ---------- agregações ----------
 
 function dailyTrend(items, valueFn, days) {
@@ -407,7 +479,7 @@ function statusFor(value, thresholds) {
   if (value <= thresholds.warning) return "warning";
   return "critical";
 }
-function statusLabel(s) { return { good: "Dentro da meta", warning: "Atenção", critical: "Crítico", neutral: "Sem dados" }[s]; }
+function statusLabel(s) { return { good: "Dentro da meta", warning: "Atenção", critical: "Crítico", neutral: "Sem dados", info: "Informativo" }[s]; }
 
 // ---------- render: sparkline SVG ----------
 
@@ -514,29 +586,44 @@ async function loadAll() {
     loadRecebimento().catch(e => ({ error: e.message })),
     loadArmazenamento().catch(e => ({ error: e.message })),
     loadOperationSheet(CONFIG.csv.picking, "Data", "Hora_Inicio", "Hora_Fim", "Numero_Ordem", "Operador", ["Pickings","Itens_Separados","Qtd_SKUs"]).catch(e => ({ error: e.message })),
-    loadOperationSheet(CONFIG.csv.packing, "Data", "Hora_Inicio", "Hora_Fim", "Numero_Ordem", "Operador", ["Checkouts_Realizados","Itens_Conferidos"]).catch(e => ({ error: e.message })),
+    loadPacking().catch(e => ({ error: e.message })),
   ]);
   RAW = { recebimento: rec, armazenamento: arm, picking: pick, packing: pack };
   render();
   document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
 }
 
+// Atualização automática: refaz a busca dos CSVs a cada 15 minutos, sem
+// precisar recarregar a página inteira.
+const AUTO_REFRESH_MS = 15 * 60 * 1000;
+setInterval(() => { loadAll(); }, AUTO_REFRESH_MS);
+
 function render() {
   document.getElementById("kpiGrid").innerHTML = "";
 
-  // Recebimento
+  // Recebimento — sem data confiável no CSV ainda (Data_Criacao/Data_Finalizacao
+  // ficam vazias até o PerformanceUsuario chegar), então mostra o total geral do
+  // CSV, sem filtro de período nem tendência diária.
   (function() {
     const data = RAW.recebimento;
     const body = document.getElementById("body-recebimento");
-    if (!data || data.setupNeeded) { renderKPICard("rec", "Recebimento — leadtime médio", null, "h", "Aguardando configuração", COLORS.recebimento, "neutral"); body.innerHTML = setupMessage("Recebimento"); return; }
+    if (!data || data.setupNeeded) {
+      renderKPICard("rec-vol", "Recebimento — volumes recebidos", null, "", "Aguardando configuração", COLORS.recebimento, "neutral");
+      renderKPICard("rec-val", "Recebimento — valor em nota", null, "", "Aguardando configuração", COLORS.recebimento, "neutral");
+      body.innerHTML = setupMessage("Recebimento"); return;
+    }
     if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
-    const inR = data.items.filter(it => inRange(it.end));
-    const avg = avgOf(inR.map(it => it.hours));
-    const status = statusFor(avg, CONFIG.thresholds.recebimento);
-    renderKPICard("rec", "Recebimento — leadtime médio", avg, "h", inR.length + " finalizados no período", COLORS.recebimento, status);
-    const trend = dailyTrend(data.items, it => it.hours, CONFIG.trendDays);
-    body.innerHTML = `<div class="charts-row"><div id="rec-trend"></div><div><div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px">Leadtime médio diário (últimos ${CONFIG.trendDays} dias, em horas)</div></div></div>`;
-    renderTrendChart(document.getElementById("rec-trend"), trend, COLORS.recebimento, "h", "leadtime");
+    const items = data.items;
+    const totalVolumes = items.reduce((s, it) => s + it.volumes, 0);
+    const totalValor = items.reduce((s, it) => s + it.valor, 0);
+    renderKPICard("rec-vol", "Recebimento — volumes recebidos", totalVolumes, "", items.length + " RBs na planilha", COLORS.recebimento, "info");
+    renderKPICard("rec-val", "Recebimento — valor em nota", totalValor, "", "R$ " + totalValor.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2}), COLORS.recebimento, "info");
+    const byTipo = new Map();
+    items.forEach(it => byTipo.set(it.tipo, (byTipo.get(it.tipo) || 0) + 1));
+    const ranked = [...byTipo.entries()].map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value);
+    body.innerHTML = `<div id="rec-tipo"></div>
+      <div class="setup-msg" style="margin-top:10px">Sem data de criação/finalização disponível ainda — leadtime, volumes em aberto e aging ficam bloqueados até o retorno de PerformanceUsuario (recebimento).</div>`;
+    renderRanking(document.getElementById("rec-tipo"), ranked, COLORS.recebimento, "", "Mix por tipo (heurística — confirmar com a operação)");
   })();
 
   // Armazenamento
@@ -576,26 +663,30 @@ function render() {
     renderRanking(document.getElementById("pick-rank"), ranked, COLORS.picking, "", "Ranking de pickings por operador (período selecionado)");
   })();
 
-  // Packing
+  // Packing — 1 linha = 1 item conferido. Ritmo = mediana do intervalo entre
+  // bipagens consecutivas do mesmo operador (Duracao_Iniciar/Concluir não
+  // serve — vem quase sempre zerada, ver nota no Apps Script).
   (function() {
     const data = RAW.packing;
     const body = document.getElementById("body-packing");
-    if (!data || data.setupNeeded) { renderKPICard("pack", "Packing — tempo médio/ordem", null, "min", "Aguardando configuração", COLORS.packing, "neutral"); body.innerHTML = setupMessage("Packing"); return; }
+    if (!data || data.setupNeeded) { renderKPICard("pack", "Packing — ritmo entre bipagens", null, "s", "Aguardando configuração", COLORS.packing, "neutral"); body.innerHTML = setupMessage("Packing"); return; }
     if (data.error) { body.innerHTML = `<div class="setup-msg">Erro ao carregar: ${data.error}</div>`; return; }
     const inR = data.items.filter(it => inRange(it.date));
-    const avg = avgOf(inR.map(it => it.minutes));
-    const totalCheckouts = inR.reduce((s,it) => s + (it.qty[0] || 1), 0);
-    const status = statusFor(avg, CONFIG.thresholds.packing);
-    renderKPICard("pack", "Packing — tempo médio/ordem", avg, "min", totalCheckouts + " checkouts no período", COLORS.packing, status);
-    const trend = dailyTrend(data.items.map(it => ({ end: it.date, ...it })), it => it.minutes, CONFIG.trendDays);
+    const ritmo = ritmoBipagens(inR);
+    const status = statusFor(ritmo, CONFIG.thresholds.packing);
+    renderKPICard("pack", "Packing — ritmo entre bipagens (mediana)", ritmo, "s", inR.length + " itens conferidos no período", COLORS.packing, status);
+    const trend = dailyTrend(data.items.map(it => ({ end: it.date, val: 1 })), it => it.val, CONFIG.trendDays);
+    // dailyTrend tira média por dia; para itens conferidos queremos soma —
+    // reconstrói somando os valores em vez de usar a média calculada.
+    const trendSum = trend.map(t => ({ ...t, avg: t.count || null }));
     const byOp = new Map();
-    inR.forEach(it => byOp.set(it.operador, (byOp.get(it.operador) || 0) + (it.qty[0] || 1)));
+    inR.forEach(it => byOp.set(it.operador, (byOp.get(it.operador) || 0) + it.qty));
     const ranked = [...byOp.entries()].map(([name, value]) => ({ name, value })).sort((a,b) => b.value - a.value);
     body.innerHTML = `<div class="charts-row">
-      <div><div id="pack-trend"></div><div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">Tempo médio por ordem (últimos ${CONFIG.trendDays} dias, em minutos)</div></div>
+      <div><div id="pack-trend"></div><div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">Itens conferidos por dia (últimos ${CONFIG.trendDays} dias)</div></div>
       <div id="pack-rank"></div></div>`;
-    renderTrendChart(document.getElementById("pack-trend"), trend, COLORS.packing, "min", "tempo médio");
-    renderRanking(document.getElementById("pack-rank"), ranked, COLORS.packing, "", "Ranking de checkouts por operador (período selecionado)");
+    renderTrendChart(document.getElementById("pack-trend"), trendSum, COLORS.packing, "itens", "itens conferidos");
+    renderRanking(document.getElementById("pack-rank"), ranked, COLORS.packing, "", "Itens conferidos por operador (período selecionado)");
   })();
 }
 
