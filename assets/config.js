@@ -40,6 +40,7 @@ const CONFIG = {
       primeiroCheckout:    { meta: "08:30", unidade: "hora", referencia1308: "10:38" },
       conferidoAte1730Pct: { meta: 90,  unidade: "%",   referencia1308: "67,0%" },
       ordensHoraPorPostoMin: { meta: 40, unidade: "ordens/h", referencia1308: "41,2 e 25,5" },
+      fatorMultivolume:    { meta: "—", unidade: "",     referencia1308: "1,12 e 1,19" },
     },
     expedicao: {
       pacotesNaoProntoMax:      { meta: 0, unidade: "pacotes", referencia1308: "24" },

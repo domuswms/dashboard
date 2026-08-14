@@ -24,17 +24,32 @@
 <div class="wrap">
   <div class="calibragem-banner" id="calibragemBanner"></div>
 
+  <div class="filters" id="filterBar">
+    <button data-range="1">Hoje</button>
+    <button data-range="7" class="active">Últimos 7 dias</button>
+    <button data-range="30">Últimos 30 dias</button>
+    <button data-range="0">Tudo</button>
+  </div>
+
   <div class="kpi-grid" id="kpiGrid"></div>
 
+  <div id="diagBox"></div>
+
   <div class="section">
-    <h2><span class="dot" style="background:var(--c-picking)"></span>Picking — aguardando integração</h2>
-    <div class="desc">Nenhum dos 5 KPIs abaixo é calculável ainda — o Apps Script só integra Recebimento e Packing até agora. Assim que as amostras dos endpoints chegarem, estas fontes já ligam os cálculos:</div>
+    <h2><span class="dot" style="background:var(--c-picking)"></span>Picking — parcialmente integrado</h2>
+    <div class="desc">A integração expandida do Packing trouxe <code>Emissao_Data_Hora</code>, o que permite medir o
+    intervalo emissão → conferência. Os demais KPIs seguem aguardando os endpoints próprios de Picking:</div>
     <ul class="limitacoes">
+      <li><b>Emissão → conferência</b> — <span style="color:var(--status-good)">já calculável</span> a partir de
+        <code>Espera_Fila_Min</code> (aba Packing). Serve como <i>teto</i> da espera na fila, porque o intervalo
+        inclui o tempo de separação.</li>
+      <li><b>Espera na fila (exata)</b> — precisa do horário de <i>início do picking</i>
+        (<code>ListarEmissao</code>/<code>PerformanceUsuario</code>) para separar fila de separação.</li>
       <li><b>Concluído até 12h</b> — precisa de <code>PerformanceUsuario</code> (picking) com horário por ordem.</li>
       <li><b>Primeira separação do dia</b> — precisa de <code>PerformanceUsuario</code>/<code>ListarOrdem</code> com timestamp de início.</li>
-      <li><b>Tempo médio por ordem</b> — campo nativo do <code>ListarOrdem</code>.</li>
+      <li><b>Tempo médio por ordem</b> — campo nativo do <code>ListarOrdem</code>. O <code>Tempo_Separacao</code>
+        que a conferência devolve veio zerado na amostra; se vier preenchido em produção, este KPI liga sozinho.</li>
       <li><b>Ordens travadas por falha</b> — <code>ListarFalhasOrdens</code>.</li>
-      <li><b>Espera na fila</b> — diferença entre emissão (<code>ListarEmissao</code>) e início do picking.</li>
     </ul>
     <div class="blocked-msg" style="margin-top:4px">
       <b>Canais operados fora do WMS.</b> Parte do volume separado pela mesma equipe não passa pelo sistema
@@ -71,14 +86,97 @@
 </script>
 <script>
 const M = CONFIG.metas.picking;
-renderKPICard("kpiGrid", { label: "Concluído até 12h", blocked: true, blockedReason: `Meta: ≥${M.concluidoAte12hPct.meta}% · Referência 13/08: ${M.concluidoAte12hPct.referencia1308}. Fonte: PerformanceUsuario (picking).`, color: "var(--c-picking)" });
-renderKPICard("kpiGrid", { label: "Primeira separação do dia", blocked: true, blockedReason: `Meta: ≤${M.primeiraSeparacao.meta} · Referência 13/08: ${M.primeiraSeparacao.referencia1308}. Fonte: PerformanceUsuario/ListarOrdem.`, color: "var(--c-picking)" });
-renderKPICard("kpiGrid", { label: "Tempo médio por ordem", blocked: true, blockedReason: `Meta: ≤${M.tempoMedioPorOrdem.meta} min · Referência 13/08: ${M.tempoMedioPorOrdem.referencia1308}. Fonte: campo nativo do ListarOrdem.`, color: "var(--c-picking)" });
-renderKPICard("kpiGrid", { label: "Ordens travadas por falha", blocked: true, blockedReason: `Meta: ≤${M.ordensTravadasMax.meta} · Referência 13/08: ${M.ordensTravadasMax.referencia1308}. Fonte: ListarFalhasOrdens.`, color: "var(--c-picking)" });
-renderKPICard("kpiGrid", { label: "Espera na fila", blocked: true, blockedReason: `Meta: ≤${M.esperaFilaMax.meta} min · Referência 13/08: ${M.esperaFilaMax.referencia1308}. Fonte: emissão (ListarEmissao) → início do picking.`, color: "var(--c-picking)" });
+
+/* A emissão do picking vem junto com a conferência (webServiceGetConferencia →
+   coluna Emissao_Data_Hora / Espera_Fila_Min), então esta página lê o CSV de
+   Packing. Não é o endpoint próprio de Picking — os demais KPIs seguem
+   bloqueados até ListarOrdem/ListarEmissao/ListarFalhasOrdens chegarem. */
+async function loadEmissoes() {
+  if (isPlaceholder(CONFIG.csv.packing)) return { setupNeeded: true };
+  const rows = await fetchCSV(CONFIG.csv.packing);
+  const hIdx = findHeaderRow(rows, "ID_Checkout");
+  if (hIdx === -1) return { error: "Cabeçalho ID_Checkout não encontrado no CSV de Packing." };
+  const objs = rowsToObjects(rows, hIdx);
+  const temColuna = rows[hIdx].indexOf("Espera_Fila_Min") !== -1;
+  const items = [];
+  objs.forEach(o => {
+    const scan = parseDateFlexible(o.Data_Hora_Scan);
+    const espera = parseNum(o.Espera_Fila_Min);
+    if (!scan || espera == null || espera < 0) return;
+    items.push({ date: scan, espera, ordem: o.ID_Ordem, sep: parseNum(o.Tempo_Separacao) });
+  });
+  return {
+    items, temColuna,
+    diag: {
+      totalRows: rows.length, headerIdx: hIdx, headers: rows[hIdx],
+      parsed: items.length,
+      amostraNum: temColuna
+        ? "coluna Espera_Fila_Min encontrada"
+        : "coluna Espera_Fila_Min AUSENTE — rode o Apps Script expandido e republique o CSV",
+    },
+  };
+}
+
+function cardsBloqueados() {
+  renderKPICard("kpiGrid", { label: "Concluído até 12h", blocked: true, blockedReason: `Meta: ≥${M.concluidoAte12hPct.meta}% · Referência 13/08: ${M.concluidoAte12hPct.referencia1308}. Fonte: PerformanceUsuario (picking).`, color: "var(--c-picking)" });
+  renderKPICard("kpiGrid", { label: "Primeira separação do dia", blocked: true, blockedReason: `Meta: ≤${M.primeiraSeparacao.meta} · Referência 13/08: ${M.primeiraSeparacao.referencia1308}. Fonte: PerformanceUsuario/ListarOrdem.`, color: "var(--c-picking)" });
+  renderKPICard("kpiGrid", { label: "Ordens travadas por falha", blocked: true, blockedReason: `Meta: ≤${M.ordensTravadasMax.meta} · Referência 13/08: ${M.ordensTravadasMax.referencia1308}. Fonte: ListarFalhasOrdens.`, color: "var(--c-picking)" });
+}
+
+async function loadAll() {
+  const data = await loadEmissoes().catch(e => ({ error: e.message }));
+  document.getElementById("kpiGrid").innerHTML = "";
+  if (data && data.diag) renderDiagnostico("diagBox", data.diag);
+
+  if (!data || data.setupNeeded || data.error || !data.items.length) {
+    const motivo = data && data.error
+      ? data.error
+      : (data && data.temColuna === false
+          ? "A aba Packing ainda não tem a coluna Espera_Fila_Min — rode o Apps Script expandido e republique o CSV."
+          : `Meta: ≤${M.esperaFilaMax.meta} min · Referência 13/08: ${M.esperaFilaMax.referencia1308}. Fonte: Emissao_Data_Hora (aba Packing).`);
+    renderKPICard("kpiGrid", { label: "Emissão → conferência", blocked: true, blockedReason: motivo, color: "var(--c-picking)" });
+    renderKPICard("kpiGrid", { label: "Tempo médio por ordem", blocked: true, blockedReason: `Meta: ≤${M.tempoMedioPorOrdem.meta} min · Referência 13/08: ${M.tempoMedioPorOrdem.referencia1308}. Fonte: campo nativo do ListarOrdem.`, color: "var(--c-picking)" });
+    cardsBloqueados();
+  } else {
+    const inR = data.items.filter(it => inRange(it.date));
+    const base = inR.length ? inR : data.items;
+    const med = median(base.map(it => it.espera));
+    const p90 = base.map(it => it.espera).sort((a, b) => a - b)[Math.floor(base.length * 0.9)];
+
+    renderKPICard("kpiGrid", {
+      label: "Emissão → conferência (mediana)", value: med, unit: "min",
+      sub: base.length + " itens · teto da espera na fila",
+      color: "var(--c-picking)", status: statusFor(med, M.esperaFilaMax.meta, "max"),
+      metaLine: metaLineFor(M.esperaFilaMax),
+    });
+    renderKPICard("kpiGrid", {
+      label: "Emissão → conferência (p90)", value: p90, unit: "min",
+      sub: "90% dos itens ficam abaixo disso",
+      color: "var(--c-picking)", status: statusFor(p90, M.esperaFilaMax.meta, "max"),
+    });
+
+    // Tempo_Separacao é campo nativo do eShip; na amostra veio zerado.
+    const seps = base.map(it => it.sep).filter(v => v != null && v > 0);
+    if (seps.length) {
+      const medSep = median(seps) / 60;
+      renderKPICard("kpiGrid", {
+        label: "Tempo médio por ordem", value: medSep, unit: "min",
+        sub: "campo nativo Tempo_Separacao (" + seps.length + " ordens)",
+        color: "var(--c-picking)", status: statusFor(medSep, M.tempoMedioPorOrdem.meta, "max"),
+        metaLine: metaLineFor(M.tempoMedioPorOrdem),
+      });
+    } else {
+      renderKPICard("kpiGrid", { label: "Tempo médio por ordem", blocked: true, blockedReason: `Meta: ≤${M.tempoMedioPorOrdem.meta} min · Referência 13/08: ${M.tempoMedioPorOrdem.referencia1308}. O campo nativo Tempo_Separacao veio zerado — confirmar com a eShip se é preenchido em produção.`, color: "var(--c-picking)" });
+    }
+    cardsBloqueados();
+  }
+  document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+}
 
 renderCalibragemBanner();
-document.getElementById("updatedAt").textContent = "Atualizado em " + new Date().toLocaleString("pt-BR");
+setupFilterBar(() => loadAll());
+loadAll();
+scheduleAutoRefresh(loadAll);
 </script>
 </body>
 </html>
